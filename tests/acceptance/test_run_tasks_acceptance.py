@@ -256,6 +256,16 @@ def test_e2e_task_generation_pipeline(
         ],
     )
 
+    _write_csv(
+        os.path.join(base, "config", "pipeline", "dataset.csv"),
+        ["dataset", "environment"],
+        [
+            {"dataset": "conservation-area", "environment": "production"},
+            {"dataset": "tree-preservation-order", "environment": "production"},
+            {"dataset": "tree", "environment": "production"},
+        ],
+    )
+
     # -- Mock infrastructure --------------------------------------------------
 
     mocker.patch("jobs.job.create_spark_session", return_value=spark)
