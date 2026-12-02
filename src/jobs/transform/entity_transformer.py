@@ -141,6 +141,15 @@ def _deduplicate_eav(df):
     )
 
 
+def winning_statements(fact_resource_df, resource_df):
+    """The statement that wins for each (entity, field), ranked exactly as transform_entity ranks them.
+
+    Other outputs that need to know which facts are on the entity (such as the
+    entity provenance documents) use this, so they always agree with entity.
+    """
+    return _deduplicate_eav(_join_resource_dates(fact_resource_df, resource_df))
+
+
 def _pivot_to_entity(df, env):
     agg_dict = {"value": first("value")}
     if "priority" in df.columns:
