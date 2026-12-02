@@ -12,11 +12,16 @@ from pyspark.sql.functions import col
 from jobs.config.metadata import load_metadata
 from jobs.pipeline.base import BasePipeline
 from jobs.read import read_old_resources, read_resources
+from jobs.transform.entity_provenance_transformer import transform_entity_provenance
 from jobs.transform.entity_transformer import transform_entity
 from jobs.transform.fact_resource_transformer import transform_fact_resource
 from jobs.transform.fact_transformer import transform_fact
 from jobs.transform.filter import filter_dataset_resources, filter_old_resources
 from jobs.utils.df_utils import count_df, normalise_column_names, show_df
+from jobs.utils.entity_provenance_writer import (
+    write_entity_provenance_local,
+    write_entity_provenance_s3,
+)
 from jobs.utils.flatten_csv import flatten_json_column
 from jobs.utils.postgres_writer_utils import (
     SUBDIVIDED_DATASETS,
@@ -38,6 +43,12 @@ from jobs.utils.s3_writer_utils import (
 
 logger = logging.getLogger(__name__)
 
+# Entity provenance documents (config#3238) are published in these environments
+ENTITY_PROVENANCE_ENVIRONMENTS = ("development", "staging")
+
+# title-boundary has 22.8M entities; documents for it are a separate decision
+ENTITY_PROVENANCE_EXCLUDED_DATASETS = ("title-boundary",)
+
 
 class EntityPipeline(BasePipeline):
     """
@@ -55,6 +66,7 @@ class EntityPipeline(BasePipeline):
     - entity data to parquet datasets
     - entity data to Postgres
     - individual dataset data to S3 (CSV, JSON, GeoJSON consumer formats)
+    - one provenance document per entity to S3 (entity-provenance/{entity}.json)
     """
 
     def execute(self, collection):
@@ -183,6 +195,61 @@ class EntityPipeline(BasePipeline):
         # -- Load: Postgres ---------------------------------------------------
         self._write_postgres(entity_df)
         entity_df.unpersist()
+
+        # -- Load: entity provenance documents --------------------------------
+        # Last, so a failure here cannot stop the dataset's other outputs
+        # publishing. A failure still fails the job.
+        self._write_entity_provenance(
+            collection, fact_df, fact_resource_df, resource_df
+        )
+
+    def _write_entity_provenance(
+        self, collection, fact_df, fact_resource_df, resource_df
+    ):
+        """Publish one provenance document per entity to entity-provenance/{entity}.json.
+
+        Only in ENTITY_PROVENANCE_ENVIRONMENTS, and never for the datasets in
+        ENTITY_PROVENANCE_EXCLUDED_DATASETS.
+        """
+        dataset = self.config.dataset
+        env = self.config.env
+
+        if env not in ENTITY_PROVENANCE_ENVIRONMENTS:
+            logger.info(
+                f"EntityPipeline: entity provenance is not published in {env}, skipping"
+            )
+            return
+        if dataset in ENTITY_PROVENANCE_EXCLUDED_DATASETS:
+            logger.info(
+                f"EntityPipeline: entity provenance is not published for {dataset}, skipping"
+            )
+            return
+
+        spark = self.config.spark
+        base = AnyPath(self.config.collection_data_path)
+        collection_dir = base / f"{collection}-collection" / "collection"
+
+        def read_collection_csv(name):
+            path = str(collection_dir / name)
+            logger.info(f"EntityPipeline: Reading {name} from {path}")
+            return normalise_column_names(spark.read.option("header", "true").csv(path))
+
+        documents_df = transform_entity_provenance(
+            fact_df,
+            fact_resource_df,
+            resource_df,
+            read_collection_csv("endpoint.csv"),
+            read_collection_csv("source.csv"),
+            dataset,
+        )
+
+        if isinstance(base, S3Path):
+            written = write_entity_provenance_s3(documents_df, f"{env}-collection-data")
+        else:
+            written = write_entity_provenance_local(documents_df, str(base))
+        logger.info(
+            f"EntityPipeline: Wrote {written} entity provenance documents for {dataset}"
+        )
 
     def _write_consumer_formats(self, entity_df):
         """Write CSV, parquet, JSON, GeoJSON consumer formats for entity data."""
