@@ -6,6 +6,7 @@ and verify the CLI interface works correctly.
 """
 
 import csv
+import json
 import os
 
 from pyspark.sql.types import StringType, StructField, StructType
@@ -251,14 +252,47 @@ RESOURCE_ROWS = [
     {
         "resource": "res-001",
         "datasets": "test-dataset",
+        "endpoints": "ep-001",
         "start-date": "2024-01-01",
         "end-date": "",
     },
     {
         "resource": "res-002",
         "datasets": "test-dataset",
+        "endpoints": "ep-001",
         "start-date": "2024-01-01",
         "end-date": "",
+    },
+]
+
+ENDPOINT_ROWS = [
+    {
+        "endpoint": "ep-001",
+        "endpoint-url": "https://example.com/data.csv",
+        "start-date": "",
+        "end-date": "",
+    },
+]
+
+SOURCE_COLUMNS = [
+    "source",
+    "endpoint",
+    "organisation",
+    "licence",
+    "attribution",
+    "documentation-url",
+    "pipelines",
+]
+
+SOURCE_ROWS = [
+    {
+        "source": "src-001",
+        "endpoint": "ep-001",
+        "organisation": "local-authority:ABC",
+        "licence": "ogl3",
+        "attribution": "",
+        "documentation-url": "https://example.com/about",
+        "pipelines": "test-dataset",
     },
 ]
 
@@ -322,7 +356,7 @@ def test_e2e_full_load_pipeline(cli_runner, run_main_cmd, spark, tmp_path, mocke
 
     Spark reads real CSV files from disk and all six transformers
     (Fact, FactResource, Entity, Issue, DatasetResource, ColumnField) run on real DataFrames.
-    Parquet writes go to local disk for assertion.
+    Parquet writes and entity provenance documents go to local disk for assertion.
     Infrastructure I/O (S3 cleanup, consumer formats, Postgres) is mocked.
     """
     dataset = "test-dataset"
@@ -356,8 +390,20 @@ def test_e2e_full_load_pipeline(cli_runner, run_main_cmd, spark, tmp_path, mocke
     # Write resource CSV (supplies the resource dates the entity ranking uses)
     _write_csv(
         os.path.join(collection_dir, "collection", "resource.csv"),
-        ["resource", "datasets", "start-date", "end-date"],
+        ["resource", "datasets", "endpoints", "start-date", "end-date"],
         RESOURCE_ROWS,
+    )
+
+    # Write endpoint and source CSVs (used by the entity provenance documents)
+    _write_csv(
+        os.path.join(collection_dir, "collection", "endpoint.csv"),
+        ["endpoint", "endpoint-url", "start-date", "end-date"],
+        ENDPOINT_ROWS,
+    )
+    _write_csv(
+        os.path.join(collection_dir, "collection", "source.csv"),
+        SOURCE_COLUMNS,
+        SOURCE_ROWS,
     )
 
     # Write dataset-resource CSV
@@ -461,3 +507,9 @@ def test_e2e_full_load_pipeline(cli_runner, run_main_cmd, spark, tmp_path, mocke
 
     # Entity written to Postgres
     assert mock_pg.call_count == 1
+
+    # Entity provenance: one document per entity
+    for entity in {r["entity"] for r in TRANSFORMED_ROWS}:
+        path = os.path.join(base, "entity-provenance", f"{entity}.json")
+        with open(path) as f:
+            assert json.load(f)["entity"] == int(entity)

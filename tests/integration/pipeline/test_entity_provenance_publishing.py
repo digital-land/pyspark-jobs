@@ -145,9 +145,10 @@ def _run_pipeline(spark, tmp_path, mocker, env, dataset="test-dataset"):
     return tmp_path
 
 
-def test_development_publishes_a_document_per_entity(spark, tmp_path, mocker):
-    """In development each entity gets a document built from the dataset and its CSVs."""
-    base = _run_pipeline(spark, tmp_path, mocker, env="development")
+@pytest.mark.parametrize("env", ["development", "staging", "production"])
+def test_publishes_a_document_per_entity(spark, tmp_path, mocker, env):
+    """Each entity gets a document built from the dataset and its CSVs."""
+    base = _run_pipeline(spark, tmp_path, mocker, env=env)
 
     document = json.loads((base / "entity-provenance" / "1001.json").read_text())
     assert document["entity"] == 1001
@@ -156,13 +157,6 @@ def test_development_publishes_a_document_per_entity(spark, tmp_path, mocker):
     assert document["endpoints"][0]["sources"][0]["organisation"] == (
         "local-authority:ABC"
     )
-
-
-def test_production_does_not_publish(spark, tmp_path, mocker):
-    """Production does not publish documents yet."""
-    base = _run_pipeline(spark, tmp_path, mocker, env="production")
-
-    assert not (base / "entity-provenance").exists()
 
 
 def test_title_boundary_is_not_published(spark, tmp_path, mocker):

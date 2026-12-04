@@ -43,8 +43,6 @@ from jobs.utils.s3_writer_utils import (
 
 logger = logging.getLogger(__name__)
 
-# Entity provenance documents (config#3238) are published in these environments
-ENTITY_PROVENANCE_ENVIRONMENTS = ("development", "staging")
 
 # title-boundary has 22.8M entities; documents for it are a separate decision
 ENTITY_PROVENANCE_EXCLUDED_DATASETS = ("title-boundary",)
@@ -210,17 +208,11 @@ class EntityPipeline(BasePipeline):
     ):
         """Publish one provenance document per entity to entity-provenance/{entity}.json.
 
-        Only in ENTITY_PROVENANCE_ENVIRONMENTS, and never for the datasets in
-        ENTITY_PROVENANCE_EXCLUDED_DATASETS.
+        Never for the datasets in ENTITY_PROVENANCE_EXCLUDED_DATASETS.
         """
         dataset = self.config.dataset
         env = self.config.env
 
-        if env not in ENTITY_PROVENANCE_ENVIRONMENTS:
-            logger.info(
-                f"EntityPipeline: entity provenance is not published in {env}, skipping"
-            )
-            return
         if dataset in ENTITY_PROVENANCE_EXCLUDED_DATASETS:
             logger.info(
                 f"EntityPipeline: entity provenance is not published for {dataset}, skipping"

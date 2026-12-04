@@ -136,6 +136,11 @@ RESOURCE_ROWS = [
 
 
 class TestEntityPipeline:
+    @pytest.fixture(autouse=True)
+    def skip_entity_provenance(self, mocker):
+        """Provenance documents are tested in test_entity_provenance_publishing.py."""
+        mocker.patch.object(EntityPipeline, "_write_entity_provenance")
+
     def test_execute_writes_correct_fact_resource_row_count(
         self, spark, tmp_path, mocker
     ):
