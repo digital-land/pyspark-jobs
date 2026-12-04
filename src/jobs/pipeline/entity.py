@@ -197,8 +197,10 @@ class EntityPipeline(BasePipeline):
         entity_df.unpersist()
 
         # -- Load: entity provenance documents --------------------------------
-        # Last, so a failure here cannot stop the dataset's other outputs
-        # publishing. A failure still fails the job.
+        # After the Delta, consumer-format and Postgres writes, so a failure here
+        # still leaves the dataset published. A failure fails the job, so the
+        # pipelines job.py runs after this one (old_entity, issue,
+        # dataset_resource, column_field) do not run for the dataset.
         self._write_entity_provenance(
             collection, fact_df, fact_resource_df, resource_df
         )
