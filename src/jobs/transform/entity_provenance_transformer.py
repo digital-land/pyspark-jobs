@@ -8,10 +8,13 @@ Each document records where an entity's data came from:
 - endpoints: the endpoints those resources were collected from, from endpoint.csv,
   each with the sources (source.csv) that provide this dataset from it
 
+Missing values are left out rather than written as null, so a key that is not in a
+document means null.
+
 Two kinds of fact are left out to keep documents small:
 
 - old geometry shapes: superseded geometry facts stay, with their statements, but
-  `value` is null. The current shape is on the entity.
+  without a `value`. The current shape is on the entity.
 - filled-in entry dates: when a record has no entry-date the pipeline fills it with
   the resource's start date, so every new resource creates a new entry-date fact for
   every entity. A fact counts as filled-in when its value equals the start date of
@@ -93,8 +96,6 @@ def _facts_by_entity(fact_df, current_facts, left_out) -> DataFrame:
                 ("field", F.col("field")),
                 ("value", F.col("value")),
                 ("reference-entity", F.col("reference_entity").cast("long")),
-                ("start-date", _blank_to_null(F.col("start_date"))),
-                ("end-date", _blank_to_null(F.col("end_date"))),
                 ("entry-date", _blank_to_null(F.col("entry_date"))),
                 ("priority", F.col("priority").cast("int")),
                 ("current", F.col("current")),
@@ -113,8 +114,6 @@ def _statements_by_entity(statements) -> DataFrame:
                 ("entry-date", _blank_to_null(F.col("entry_date"))),
                 ("entry-number", F.col("entry_number").cast("int")),
                 ("priority", F.col("priority").cast("int")),
-                ("start-date", _blank_to_null(F.col("start_date"))),
-                ("end-date", _blank_to_null(F.col("end_date"))),
             ],
         ).alias("statements")
     )
@@ -275,7 +274,6 @@ def transform_entity_provenance(
                         F.col("endpoints"), F.array().cast(endpoints_type)
                     ).alias("endpoints"),
                 ),
-                {"ignoreNullFields": "false"},
             ).alias("document"),
         )
     )
