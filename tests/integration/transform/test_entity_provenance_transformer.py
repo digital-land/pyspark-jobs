@@ -175,7 +175,7 @@ def test_old_geometry_shapes_are_left_out(documents):
     """A superseded geometry fact keeps its place but not its value; the current shape is kept."""
     facts = _facts(documents[1])
 
-    assert facts["geom-old"]["value"] is None
+    assert "value" not in facts["geom-old"]
     assert facts["geom-new"]["value"] == "POLYGON ((0 0, 2 0, 2 2, 0 0))"
 
 
@@ -206,12 +206,17 @@ def test_statements_record_each_resource(documents):
     statements = [s for s in documents[1]["statements"] if s["fact"] == "ref-1"]
 
     assert [s["resource"] for s in statements] == ["res-old", "res-new"]
-    assert statements[0]["entry-number"] == 1
-    assert statements[0]["start-date"] is None
+    assert statements[0] == {
+        "fact": "ref-1",
+        "resource": "res-old",
+        "entry-date": "2024-01-01",
+        "entry-number": 1,
+        "priority": 1,
+    }
 
 
 def test_resources_list_their_endpoints_and_dates(documents):
-    """Resources come from resource.csv, with blank dates as null."""
+    """Resources come from resource.csv, with blank dates left out."""
     resources = {r["resource"]: r for r in documents[1]["resources"]}
 
     assert resources["res-old"] == {
@@ -220,7 +225,7 @@ def test_resources_list_their_endpoints_and_dates(documents):
         "start-date": "2024-01-01",
         "end-date": "2024-06-01",
     }
-    assert resources["res-new"]["end-date"] is None
+    assert "end-date" not in resources["res-new"]
 
 
 def test_endpoints_list_only_this_datasets_sources(documents):
@@ -231,8 +236,6 @@ def test_endpoints_list_only_this_datasets_sources(documents):
         {
             "endpoint": "ep-1",
             "endpoint-url": "https://example.com/data.csv",
-            "start-date": None,
-            "end-date": None,
             "sources": [
                 {
                     "organisation": "org-a",
@@ -245,17 +248,14 @@ def test_endpoints_list_only_this_datasets_sources(documents):
     ]
 
 
-def test_missing_values_are_written_as_null(documents):
-    """Keys are always present, so readers do not have to guess whether a value is missing."""
+def test_missing_values_are_left_out(documents):
+    """A key with no value is left out rather than written as null."""
     fact = _facts(documents[1])["ref-1"]
 
     assert fact == {
         "fact": "ref-1",
         "field": "reference",
         "value": "R1",
-        "reference-entity": None,
-        "start-date": None,
-        "end-date": None,
         "entry-date": "2024-06-01",
         "priority": 1,
         "current": True,
