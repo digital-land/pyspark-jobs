@@ -15,7 +15,9 @@ from pyspark.sql.functions import lit
 from jobs.config.schema import _REGISTRY
 from jobs.dbaccess.postgres_connectivity import get_aws_secret
 from jobs.pipeline import (
+    CollectionTablesPipeline,
     ColumnFieldPipeline,
+    ConvertedResourcePipeline,
     DatasetResourcePipeline,
     EntityPipeline,
     IssuePipeline,
@@ -97,12 +99,16 @@ def assemble_and_load_entity(
         column_field_pipeline = ColumnFieldPipeline(config)
         column_field_pipeline.run(collection=collection)
 
+        converted_resource_pipeline = ConvertedResourcePipeline(config)
+        converted_resource_pipeline.run(collection=collection)
+
         report = [
             entity_pipeline.result,
             old_entity_pipeline.result,
             issue_pipeline.result,
             dataset_resource_pipeline.result,
             column_field_pipeline.result,
+            converted_resource_pipeline.result,
         ]
         logger.info(f"Pipeline report: {report}")
 
@@ -112,6 +118,53 @@ def assemble_and_load_entity(
     except Exception as e:
         logger.exception("Unexpected error during the ETL process: %s", str(e))
         raise
+    finally:
+        if spark is not None:
+            try:
+                spark.stop()
+                logger.info("Spark session stopped")
+            except Exception as e:
+                logger.warning(f"Error stopping Spark session: {e}")
+
+
+def assemble_and_load_collection_tables(
+    collection_data_path,
+    parquet_datasets_path,
+    env,
+    collection=None,
+):
+    """
+    Write the collection tables (source, endpoint, log, resource, old_resource)
+    to Delta.
+
+    With a collection: replaces only that collection's partition.
+    Without one: backfills every collection and creates the tables.
+    """
+    allowed_envs = ["development", "staging", "production", "local"]
+    if env not in allowed_envs:
+        raise ValueError(f"Invalid env: {env}. Must be one of {allowed_envs}")
+
+    if isinstance(AnyPath(collection_data_path), S3Path):
+        validate_s3_path(collection_data_path)
+
+    spark = None
+    try:
+        spark = create_spark_session()
+        if spark is None:
+            raise RuntimeError("Failed to create Spark session")
+
+        config = PipelineConfig(
+            spark=spark,
+            dataset="collection_tables",
+            env=env,
+            collection_data_path=collection_data_path,
+            parquet_datasets_path=parquet_datasets_path,
+        )
+
+        pipeline = CollectionTablesPipeline(config)
+        pipeline.run(collection=collection)
+        logger.info(f"Pipeline report: {pipeline.result}")
+
     finally:
         if spark is not None:
             try:
