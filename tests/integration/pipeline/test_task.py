@@ -1124,59 +1124,14 @@ class TestFailedConversion:
         }
 
 
-def _write_dataset_resource(
-    base, collection, dataset, resource, entity_count, line_count
-):
-    write_csv(
-        os.path.join(
-            base, collection, "var", "dataset-resource", dataset, f"{resource}.csv"
-        ),
-        ["dataset", "resource", "entity-count", "entry-count", "line-count"],
-        [
-            {
-                "dataset": dataset,
-                "resource": resource,
-                "entity-count": entity_count,
-                "entry-count": entity_count,
-                "line-count": line_count,
-            }
-        ],
-    )
-
-
-def _write_raw_resource(base, collection, resource, content):
-    path = os.path.join(base, collection, "collection", "resource", resource)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        f.write(content)
-
-
-def _write_field_specification(base, dataset, fields):
-    """The three files current_dataset_fields resolves a dataset's fields from."""
-    spec = os.path.join(base, "specification")
-    write_csv(
-        os.path.join(spec, "dataset-schema.csv"),
-        ["dataset", "schema"],
-        [{"dataset": dataset, "schema": dataset}],
-    )
-    write_csv(
-        os.path.join(spec, "schema-field.csv"),
-        ["schema", "field"],
-        [{"schema": dataset, "field": field} for field in fields],
-    )
-    write_csv(
-        os.path.join(spec, "field.csv"),
-        ["field", "end-date"],
-        [{"field": field, "end-date": ""} for field in fields],
-    )
-
-
 class TestEmptyResponse:
-    """An endpoint returning a 200 that converts to no rows. A valid file for
-    the dataset with no rows in it is a notice; anything else, such as an
-    error page sent with a 200, is an error."""
+    """An endpoint returning a 200 whose resource converted to no rows. The
+    converted-resource log says whether that is a valid file with no rows in it
+    (empty, a notice) or something that is not data, such as an error page sent
+    with a 200 (not-data, an error)."""
 
-    def _run(self, spark, tmp_path, mocker, raw, entity_count="0", line_count="1"):
+    def _run(self, spark, tmp_path, mocker, statuses):
+        """statuses: {dataset: converted-resource status} for resource-aaa."""
         base = str(tmp_path)
         collection = "dataset-a-collection"
         _write_log(
@@ -1204,13 +1159,10 @@ class TestEmptyResponse:
                 }
             ],
         )
-        _write_converted_resource(
-            base, collection, "dataset-a", "resource-aaa", "success", ""
-        )
-        _write_dataset_resource(
-            base, collection, "dataset-a", "resource-aaa", entity_count, line_count
-        )
-        _write_raw_resource(base, collection, "resource-aaa", raw)
+        for dataset, status in statuses.items():
+            _write_converted_resource(
+                base, collection, dataset, "resource-aaa", status, ""
+            )
         # an issue task too, so the task table is written when no log task is
         _write_issue(base, collection, "dataset-a", "resource-aaa")
         mocker.patch(
@@ -1221,76 +1173,46 @@ class TestEmptyResponse:
             ),
         )
         _write_empty_authority_fixtures(base)
-        _write_field_specification(base, "dataset-a", ["reference", "name"])
-        write_csv(
-            os.path.join(base, "config", "pipeline", "dataset-a", "column.csv"),
-            ["dataset", "endpoint", "resource", "column", "field"],
-            [
-                {"column": "SiteRef", "field": "reference"},
-                {"column": "Notes", "field": "IGNORE"},
-            ],
-        )
 
         tasks = _run_task_pipeline(spark, base).collect()
         return [r for r in tasks if r["task_source"] == "log"]
 
-    def test_header_only_csv_is_a_notice(self, spark, tmp_path, mocker):
-        log_tasks = self._run(spark, tmp_path, mocker, "reference,name\n")
+    def test_empty_is_a_notice(self, spark, tmp_path, mocker):
+        log_tasks = self._run(spark, tmp_path, mocker, {"dataset-a": "empty"})
         assert [r["severity"] for r in log_tasks] == ["notice"]
         assert json.loads(log_tasks[0]["details"]) == {
             "status": 200,
             "exception": EMPTY_RESPONSE_EXCEPTION,
         }
 
-    def test_header_mapped_by_column_config_is_a_notice(self, spark, tmp_path, mocker):
-        """Publishers' headers rarely match field names; column.csv maps them,
-        and headers are normalised the way the pipeline normalises them."""
-        log_tasks = self._run(spark, tmp_path, mocker, "Site Ref,Description\n")
-        assert [r["severity"] for r in log_tasks] == ["notice"]
-
-    def test_empty_feature_collection_is_a_notice(self, spark, tmp_path, mocker):
-        raw = '{"type": "FeatureCollection", "features": []}'
-        log_tasks = self._run(spark, tmp_path, mocker, raw)
-        assert [r["severity"] for r in log_tasks] == ["notice"]
-
-    @pytest.mark.parametrize(
-        "raw",
-        [
-            "<h1>Mediaprotect configuration error</h1>We are very sorry, but",
-            "Required parameter 'SERVICE' missing, incorrect, or unsupported.",
-            # a column mapped to IGNORE does not make it a header for the dataset
-            "Notes\n",
-            "",
-        ],
-    )
-    def test_error_message_is_an_error(self, spark, tmp_path, mocker, raw):
-        log_tasks = self._run(spark, tmp_path, mocker, raw)
+    def test_not_data_is_an_error(self, spark, tmp_path, mocker):
+        log_tasks = self._run(spark, tmp_path, mocker, {"dataset-a": "not-data"})
         assert [r["severity"] for r in log_tasks] == ["error"]
         assert json.loads(log_tasks[0]["details"]) == {
             "status": 200,
             "exception": CONVERSION_FAILED_EXCEPTION,
         }
 
-    def test_resource_with_entities_is_not_a_task(self, spark, tmp_path, mocker):
-        log_tasks = self._run(
-            spark, tmp_path, mocker, "reference\nA1\n", entity_count="1", line_count="2"
-        )
+    def test_success_is_not_a_task(self, spark, tmp_path, mocker):
+        log_tasks = self._run(spark, tmp_path, mocker, {"dataset-a": "success"})
         assert log_tasks == []
 
-    def test_rows_dropped_by_issues_are_not_a_task(self, spark, tmp_path, mocker):
-        """Lines but no entities means every row was dropped, which issue tasks
-        already report."""
-        log_tasks = self._run(
-            spark, tmp_path, mocker, "x\n1\n2\n", entity_count="0", line_count="3"
-        )
-        assert log_tasks == []
-
-    def test_log_without_entity_count_is_left_alone(self, spark, tmp_path, mocker):
-        """Older dataset-resource logs predate entity-count and cannot say."""
-        log_tasks = self._run(
-            spark, tmp_path, mocker, "Notes\n", entity_count="", line_count="1"
-        )
-        assert log_tasks == []
+    @pytest.mark.parametrize(
+        "statuses, severities",
+        [
+            # rows for one dataset make the resource usable
+            ({"dataset-a": "not-data", "dataset-b": "success"}, []),
+            # a valid empty file for one dataset is a notice, not an error
+            ({"dataset-a": "not-data", "dataset-b": "empty"}, ["notice"]),
+            # a failed conversion is an error whatever else converted
+            ({"dataset-a": "success", "dataset-b": "failed"}, ["error"]),
+        ],
+    )
+    def test_resource_processed_for_several_datasets(
+        self, spark, tmp_path, mocker, statuses, severities
+    ):
+        log_tasks = self._run(spark, tmp_path, mocker, statuses)
+        assert [r["severity"] for r in log_tasks] == severities
 
 
 class TestDatasetsSwitchedOffForEnvironment:
