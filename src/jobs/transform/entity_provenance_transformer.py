@@ -97,7 +97,6 @@ def _facts_by_entity(fact_df, current_facts, left_out) -> DataFrame:
                 ("value", F.col("value")),
                 ("reference-entity", F.col("reference_entity").cast("long")),
                 ("entry-date", _blank_to_null(F.col("entry_date"))),
-                ("priority", F.col("priority").cast("int")),
                 ("current", F.col("current")),
             ],
         ).alias("facts")

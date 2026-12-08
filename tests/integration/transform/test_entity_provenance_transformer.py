@@ -257,7 +257,6 @@ def test_missing_values_are_left_out(documents):
         "field": "reference",
         "value": "R1",
         "entry-date": "2024-06-01",
-        "priority": 1,
         "current": True,
     }
 
