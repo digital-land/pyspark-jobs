@@ -622,3 +622,49 @@ list(fn(0, iter(rows)))
         "type": "Polygon",
         "coordinates": [[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]]],
     }
+
+
+def test_write_delta_partition_column_replaces_only_matching_collection(
+    spark, tmp_path
+):
+    """With partition_column, the second write replaces only that collection's partition."""
+    output = str(tmp_path / "output")
+
+    df_v1 = spark.createDataFrame(
+        [Row(collection="col-a", value="old"), Row(collection="col-b", value="keep")]
+    )
+    write_delta(
+        df_v1, output, None, partition_by=["collection"], partition_column="collection"
+    )
+
+    df_v2 = spark.createDataFrame([Row(collection="col-a", value="new")])
+    write_delta(
+        df_v2,
+        output,
+        "col-a",
+        partition_by=["collection"],
+        partition_column="collection",
+    )
+
+    result = {r["collection"]: r["value"] for r in _read_delta(spark, output).collect()}
+    assert result == {"col-a": "new", "col-b": "keep"}
+
+
+def test_write_delta_none_overwrites_whole_table(spark, tmp_path):
+    """With dataset=None, the write replaces every partition (backfill)."""
+    output = str(tmp_path / "output")
+
+    df_v1 = spark.createDataFrame(
+        [Row(collection="col-a", value="old"), Row(collection="col-b", value="old")]
+    )
+    write_delta(
+        df_v1, output, None, partition_by=["collection"], partition_column="collection"
+    )
+
+    df_v2 = spark.createDataFrame([Row(collection="col-c", value="new")])
+    write_delta(
+        df_v2, output, None, partition_by=["collection"], partition_column="collection"
+    )
+
+    result = {r["collection"]: r["value"] for r in _read_delta(spark, output).collect()}
+    assert result == {"col-c": "new"}

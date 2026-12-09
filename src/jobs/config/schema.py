@@ -54,6 +54,7 @@ class SchemaDiff(BaseModel):
 
 class DatasetSchema(BaseModel):
     name: str
+    partition_by: List[str] = ["dataset"]
     fields: List[FieldSchema]
 
     @classmethod
@@ -168,7 +169,7 @@ class DatasetSchema(BaseModel):
 
             df.write.format("delta").mode("overwrite").option(
                 "overwriteSchema", "true"
-            ).partitionBy("dataset").save(table_path)
+            ).partitionBy(*self.partition_by).save(table_path)
 
         return summary
 
@@ -318,6 +319,109 @@ register(
             FieldSchema(field="start_date", name="Start Date", datatype="string"),
             FieldSchema(field="value", name="Value", datatype="string"),
             FieldSchema(field="message", name="Message", datatype="string"),
+        ],
+    )
+)
+
+register(
+    DatasetSchema(
+        name="source",
+        partition_by=["collection"],
+        fields=[
+            FieldSchema(field="source", name="Source", datatype="string"),
+            FieldSchema(field="attribution", name="Attribution", datatype="string"),
+            FieldSchema(field="collection", name="Collection", datatype="string"),
+            FieldSchema(
+                field="documentation_url", name="Documentation Url", datatype="string"
+            ),
+            FieldSchema(field="endpoint", name="Endpoint", datatype="string"),
+            FieldSchema(field="licence", name="Licence", datatype="string"),
+            FieldSchema(field="organisation", name="Organisation", datatype="string"),
+            FieldSchema(field="pipelines", name="Pipelines", datatype="string"),
+            FieldSchema(field="entry_date", name="Entry Date", datatype="string"),
+            FieldSchema(field="start_date", name="Start Date", datatype="string"),
+            FieldSchema(field="end_date", name="End Date", datatype="string"),
+        ],
+    )
+)
+
+register(
+    DatasetSchema(
+        name="endpoint",
+        partition_by=["collection"],
+        fields=[
+            FieldSchema(field="endpoint", name="Endpoint", datatype="string"),
+            FieldSchema(field="endpoint_url", name="Endpoint Url", datatype="string"),
+            FieldSchema(field="parameters", name="Parameters", datatype="string"),
+            FieldSchema(field="plugin", name="Plugin", datatype="string"),
+            FieldSchema(field="entry_date", name="Entry Date", datatype="string"),
+            FieldSchema(field="start_date", name="Start Date", datatype="string"),
+            FieldSchema(field="end_date", name="End Date", datatype="string"),
+            FieldSchema(field="collection", name="Collection", datatype="string"),
+        ],
+    )
+)
+
+register(
+    DatasetSchema(
+        name="log",
+        partition_by=["collection"],
+        fields=[
+            FieldSchema(field="bytes", name="Bytes", datatype="string"),
+            FieldSchema(field="content_type", name="Content Type", datatype="string"),
+            FieldSchema(field="elapsed", name="Elapsed", datatype="string"),
+            FieldSchema(field="endpoint", name="Endpoint", datatype="string"),
+            FieldSchema(field="resource", name="Resource", datatype="string"),
+            FieldSchema(field="status", name="Status", datatype="string"),
+            FieldSchema(field="exception", name="Exception", datatype="string"),
+            FieldSchema(field="entry_date", name="Entry Date", datatype="string"),
+            FieldSchema(field="start_date", name="Start Date", datatype="string"),
+            FieldSchema(field="end_date", name="End Date", datatype="string"),
+            FieldSchema(field="collection", name="Collection", datatype="string"),
+        ],
+    )
+)
+
+register(
+    DatasetSchema(
+        name="resource",
+        partition_by=["collection"],
+        fields=[
+            FieldSchema(field="resource", name="Resource", datatype="string"),
+            FieldSchema(field="bytes", name="Bytes", datatype="string"),
+            FieldSchema(field="organisations", name="Organisations", datatype="string"),
+            FieldSchema(field="datasets", name="Datasets", datatype="string"),
+            FieldSchema(field="endpoints", name="Endpoints", datatype="string"),
+            FieldSchema(field="start_date", name="Start Date", datatype="string"),
+            FieldSchema(field="end_date", name="End Date", datatype="string"),
+            FieldSchema(field="collection", name="Collection", datatype="string"),
+        ],
+    )
+)
+
+register(
+    DatasetSchema(
+        name="old_resource",
+        partition_by=["collection"],
+        fields=[
+            FieldSchema(field="old_resource", name="Old Resource", datatype="string"),
+            FieldSchema(field="status", name="Status", datatype="string"),
+            FieldSchema(field="resource", name="Resource", datatype="string"),
+            FieldSchema(field="notes", name="Notes", datatype="string"),
+            FieldSchema(field="collection", name="Collection", datatype="string"),
+        ],
+    )
+)
+
+register(
+    DatasetSchema(
+        name="converted_resource",
+        fields=[
+            FieldSchema(field="dataset", name="Dataset", datatype="string"),
+            FieldSchema(field="resource", name="Resource", datatype="string"),
+            FieldSchema(field="elapsed", name="Elapsed", datatype="string"),
+            FieldSchema(field="status", name="Status", datatype="string"),
+            FieldSchema(field="exception", name="Exception", datatype="string"),
         ],
     )
 )
