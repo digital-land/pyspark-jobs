@@ -15,6 +15,7 @@ of this package and tested independently.
 from jobs.pipeline.base import BasePipeline, PipelineConfig
 from jobs.pipeline.collection_tables import CollectionTablesPipeline
 from jobs.pipeline.column_field import ColumnFieldPipeline
+from jobs.pipeline.config_tables import ConfigTablesPipeline
 from jobs.pipeline.converted_resource import ConvertedResourcePipeline
 from jobs.pipeline.dataset_resource import DatasetResourcePipeline
 from jobs.pipeline.entity import EntityPipeline
@@ -33,6 +34,7 @@ __all__ = [
     "PipelineConfig",
     "ColumnFieldPipeline",
     "CollectionTablesPipeline",
+    "ConfigTablesPipeline",
     "ConvertedResourcePipeline",
     "DatasetResourcePipeline",
     "EntityPipeline",

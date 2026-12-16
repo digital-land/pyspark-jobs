@@ -17,6 +17,7 @@ from jobs.dbaccess.postgres_connectivity import get_aws_secret
 from jobs.pipeline import (
     CollectionTablesPipeline,
     ColumnFieldPipeline,
+    ConfigTablesPipeline,
     ConvertedResourcePipeline,
     DatasetResourcePipeline,
     EntityPipeline,
@@ -224,27 +225,38 @@ def assemble_and_load_config(
             logger.warning(
                 "assemble_and_load_config: No old-entity.csv files found, nothing to write"
             )
-            return
+        else:
 
-        logger.info(
-            f"assemble_and_load_config: Found {len(collection_dfs)} collections with old-entity data"
+            logger.info(
+                f"assemble_and_load_config: Found {len(collection_dfs)} collections with old-entity data"
+            )
+
+            old_entity_df = reduce(
+                lambda a, b: a.unionByName(b, allowMissingColumns=True), collection_dfs
+            )
+
+            dataset_df = fetch_dataset_df(spark)
+            result_df = transform_old_entity(old_entity_df, dataset_df)
+
+            output_path = str(AnyPath(parquet_datasets_path) / "old_entity")
+            result_df.write.format("delta").mode("overwrite").save(output_path)
+            logger.info(
+                f"assemble_and_load_config: Wrote old_entity Delta table to {output_path}"
+            )
+
+            write_old_entity_to_postgres(result_df, database_url)
+            logger.info("assemble_and_load_config: Wrote old_entity to Postgres")
+
+        config = PipelineConfig(
+            spark=spark,
+            dataset="config_tables",
+            env="",
+            collection_data_path=collection_data_path,
+            parquet_datasets_path=parquet_datasets_path,
         )
-
-        old_entity_df = reduce(
-            lambda a, b: a.unionByName(b, allowMissingColumns=True), collection_dfs
-        )
-
-        dataset_df = fetch_dataset_df(spark)
-        result_df = transform_old_entity(old_entity_df, dataset_df)
-
-        output_path = str(AnyPath(parquet_datasets_path) / "old_entity")
-        result_df.write.format("delta").mode("overwrite").save(output_path)
-        logger.info(
-            f"assemble_and_load_config: Wrote old_entity Delta table to {output_path}"
-        )
-
-        write_old_entity_to_postgres(result_df, database_url)
-        logger.info("assemble_and_load_config: Wrote old_entity to Postgres")
+        pipeline = ConfigTablesPipeline(config)
+        pipeline.run()
+        logger.info(f"Pipeline report: {pipeline.result}")
 
     except Exception as e:
         logger.exception(f"assemble_and_load_config: Unexpected error — {e}")
