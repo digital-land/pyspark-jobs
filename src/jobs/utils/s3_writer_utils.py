@@ -43,6 +43,8 @@ def write_delta(
     output_path: str,
     dataset: str,
     partition_by: Optional[List[str]] = None,
+    partition_column="dataset",
+    schema=None,
 ):
     """Write DataFrame as a Delta Lake table, atomically replacing the dataset partition.
 
@@ -74,6 +76,9 @@ def write_delta(
             f"Remove the existing data before writing."
         )
 
+    if schema is not None:
+        df = schema.enforce(df)
+
     if is_delta:
         existing_schema = DeltaTable.forPath(spark, output_path).toDF().schema
         existing_fields = {f.name: f.dataType for f in existing_schema.fields}
@@ -89,12 +94,10 @@ def write_delta(
     row_count = df.count()
     optimal_partitions = max(1, min(200, row_count // 1000000))
 
-    writer = (
-        df.coalesce(optimal_partitions)
-        .write.format("delta")
-        .mode("overwrite")
-        .option("replaceWhere", f"dataset = '{dataset}'")
-    )
+    writer = df.coalesce(optimal_partitions).write.format("delta").mode("overwrite")
+
+    if dataset is not None:
+        writer = writer.option("replaceWhere", f"{partition_column} = '{dataset}'")
 
     if partition_by:
         writer = writer.partitionBy(*partition_by)

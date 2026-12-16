@@ -58,7 +58,10 @@ _ISSUE_RAW_SCHEMA = StructType(
 
 
 def read_csvs_by_name(
-    spark: SparkSession, files: list[str], columns: list[str]
+    spark: SparkSession,
+    files: list[str],
+    columns: list[str],
+    allow_missing_columns: bool = False,
 ) -> DataFrame:
     """
     Read many CSVs per-file and unionByName on the named columns.
@@ -87,11 +90,24 @@ def read_csvs_by_name(
     """
     frames = []
     for f in files:
-        df = normalise_column_names(spark.read.option("header", "true").csv(f))
-        if not all(c in df.columns for c in columns):
-            logger.warning(f"read_csvs_by_name: {f} missing {columns} — skipping")
-            continue
+        df = normalise_column_names(
+            spark.read.option("header", "true")
+            .option("multiLine", "true")
+            .option("escape", '"')
+            .csv(f)
+        )
+        missing = [c for c in columns if c not in df.columns]
+        if missing:
+            if not allow_missing_columns or len(missing) == len(columns):
+                logger.warning(f"read_csvs_by_name: {f} missing {missing} — skipping")
+                continue
+            logger.warning(
+                f"read_csvs_by_name: {f} missing {missing} — filled with nulls"
+            )
+            for c in missing:
+                df = df.withColumn(c, lit(None).cast(StringType()))
         frames.append(df.select(*columns))
+
     if not frames:
         raise ValueError(f"No usable CSVs with columns {columns}")
     return reduce(lambda a, b: a.unionByName(b), frames)
