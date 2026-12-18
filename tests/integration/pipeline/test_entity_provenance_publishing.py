@@ -132,6 +132,7 @@ def _run_pipeline(spark, tmp_path, mocker, env, dataset="test-dataset"):
     mocker.patch("jobs.pipeline.entity.ensure_schema_fields", return_value=consumer_df)
     mocker.patch("jobs.pipeline.entity.write_dataframe_to_postgres_jdbc")
     mocker.patch("jobs.pipeline.entity.EntityPipeline._write_single_parquet")
+    mocker.patch("jobs.pipeline.entity.EntityPipeline._write_assembled")
 
     config = PipelineConfig(
         spark=spark,

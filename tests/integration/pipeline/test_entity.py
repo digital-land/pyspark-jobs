@@ -141,6 +141,11 @@ class TestEntityPipeline:
         """Provenance documents are tested in test_entity_provenance_publishing.py."""
         mocker.patch.object(EntityPipeline, "_write_entity_provenance")
 
+    @pytest.fixture(autouse=True)
+    def skip_assembled(self, mocker):
+        """The assembled tables are tested in test_entity_assembled.py."""
+        mocker.patch.object(EntityPipeline, "_write_assembled")
+
     def test_execute_writes_correct_fact_resource_row_count(
         self, spark, tmp_path, mocker
     ):
