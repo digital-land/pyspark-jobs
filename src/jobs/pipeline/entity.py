@@ -1,22 +1,29 @@
 """EntityPipeline: entity, fact, and fact_resource data."""
 
+import hashlib
 import json
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 import boto3
 from cloudpathlib import AnyPath, S3Path
 from pyspark import StorageLevel
-from pyspark.sql.functions import col
+from pyspark.sql.functions import array_contains, col, lit, split
 
 from jobs.config.metadata import load_metadata
+from jobs.config.schema import get_schema
 from jobs.pipeline.base import BasePipeline
-from jobs.read import read_old_resources, read_resources
+from jobs.read import (
+    read_dataset_resource_logs,
+    read_old_resources,
+    read_resources,
+)
 from jobs.transform.entity_provenance_transformer import transform_entity_provenance
 from jobs.transform.entity_transformer import transform_entity
 from jobs.transform.fact_resource_transformer import transform_fact_resource
 from jobs.transform.fact_transformer import transform_fact
 from jobs.transform.filter import filter_dataset_resources, filter_old_resources
+from jobs.utils.assemble_version import assemble_version
 from jobs.utils.df_utils import count_df, normalise_column_names, show_df
 from jobs.utils.entity_provenance_writer import (
     write_entity_provenance_local,
@@ -65,6 +72,8 @@ class EntityPipeline(BasePipeline):
     - entity data to Postgres
     - individual dataset data to S3 (CSV, JSON, GeoJSON consumer formats)
     - one provenance document per entity to S3 (entity-provenance/{entity}.json)
+    - the resources and versions the dataset was assembled from, to the
+      assembled_resource and assembled_dataset parquet datasets
     """
 
     def execute(self, collection):
@@ -192,6 +201,7 @@ class EntityPipeline(BasePipeline):
 
         # -- Load: Postgres ---------------------------------------------------
         self._write_postgres(entity_df)
+        typology = entity_df.select("typology").first()
         entity_df.unpersist()
 
         # -- Load: entity provenance documents --------------------------------
@@ -202,6 +212,94 @@ class EntityPipeline(BasePipeline):
         self._write_entity_provenance(
             collection, fact_df, fact_resource_df, resource_df
         )
+
+        # -- Load: what was assembled -----------------------------------------
+        # Last, so a dataset is only recorded as assembled once everything above
+        # has been published.
+        self._write_assembled(
+            collection,
+            resource_df,
+            old_resources_df,
+            organisation_df,
+            typology["typology"] if typology else None,
+        )
+
+    def _write_assembled(
+        self, collection, resource_df, old_resources_df, organisation_df, typology
+    ):
+        """Record what this run assembled the dataset from.
+
+        assembled_resource has a row for each resource listed for the dataset in
+        resource.csv, apart from gone (410) resources, with the output hash and
+        transform version from its dataset-resource log. assembled_dataset has
+        one row for the dataset: the assemble version, the typology and a hash of
+        the organisation to entity mapping.
+        """
+        spark = self.config.spark
+        dataset = self.config.dataset
+        parquet_base = AnyPath(self.config.parquet_datasets_path)
+        assembled_at = datetime.now(timezone.utc)
+
+        resources = resource_df.filter(
+            array_contains(split(col("datasets"), ";"), dataset)
+        ).select("resource", "start_date", "end_date")
+        if old_resources_df is not None:
+            resources = filter_old_resources(resources, old_resources_df)
+
+        log_path = (
+            AnyPath(self.config.collection_data_path)
+            / f"{collection}-collection"
+            / "var"
+            / "dataset-resource"
+            / dataset
+        )
+        logs = read_dataset_resource_logs(
+            spark, str(log_path) + "/*.csv", ["output-hash", "transform-version"]
+        ).select("resource", "output_hash", "transform_version")
+
+        assembled_resource_df = (
+            resources.join(logs, on="resource", how="left")
+            .withColumn("dataset", lit(dataset))
+            .withColumn("assembled_at", lit(assembled_at))
+        )
+        write_delta(
+            assembled_resource_df,
+            str(parquet_base / "assembled_resource"),
+            dataset,
+            partition_by=["dataset"],
+            schema=get_schema("assembled_resource"),
+        )
+        logger.info("EntityPipeline: Wrote assembled_resource Delta table")
+
+        organisation_entities = sorted(
+            f"{row['organisation']},{row['entity']}\n"
+            for row in organisation_df.select("organisation", "entity").collect()
+        )
+        organisation_hash = hashlib.sha1(
+            "".join(organisation_entities).encode()
+        ).hexdigest()
+
+        assembled_dataset_df = spark.createDataFrame(
+            [
+                (
+                    dataset,
+                    assemble_version(spark.version),
+                    typology,
+                    organisation_hash,
+                    assembled_at,
+                )
+            ],
+            schema="dataset string, assemble_version string, typology string, "
+            "organisation_hash string, assembled_at timestamp",
+        )
+        write_delta(
+            assembled_dataset_df,
+            str(parquet_base / "assembled_dataset"),
+            dataset,
+            partition_by=["dataset"],
+            schema=get_schema("assembled_dataset"),
+        )
+        logger.info("EntityPipeline: Wrote assembled_dataset Delta table")
 
     def _write_entity_provenance(
         self, collection, fact_df, fact_resource_df, resource_df

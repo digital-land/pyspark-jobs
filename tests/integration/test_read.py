@@ -2,7 +2,11 @@
 
 import csv
 
-from jobs.read import read_issue_csvs, read_old_resources
+from jobs.read import (
+    read_dataset_resource_logs,
+    read_issue_csvs,
+    read_old_resources,
+)
 
 
 def test_read_old_resources_normalises_column_names(spark, tmp_path):
@@ -94,3 +98,43 @@ def test_read_issue_csvs_aligns_layouts_when_values_hold_line_breaks_and_quotes(
     assert rows["res-9"]["issue_type"] == "invalid category value"
     assert rows["res-9"]["value"] == 'The "Old" Mill, 1 High Street'
     assert rows["res-9"]["message"] == 'say "hi"'
+
+
+def test_read_dataset_resource_logs_picks_columns_by_each_files_header(spark, tmp_path):
+    """Logs with and without transform-version and output-hash are read
+    together, each by its own header."""
+    old = tmp_path / "old.csv"
+    old.write_text(
+        "dataset,resource,entity-count,entry-count,line-count,mime-type,"
+        "internal-path,internal-mime-type,code-version,config-hash,"
+        "specification-hash\n"
+        "ds,res-old,,3,4,text/csv,,,1.0,cfg,spec\n"
+    )
+    new = tmp_path / "new.csv"
+    new.write_text(
+        "dataset,resource,entity-count,entry-count,line-count,mime-type,"
+        "internal-path,internal-mime-type,code-version,config-hash,"
+        "specification-hash,transform-version,organisation-hash,output-hash,"
+        "output-changed,transform-keys-changed\n"
+        "ds,res-new,,3,4,text/csv,,,1.0,cfg,spec,tv,org,out,true,false\n"
+    )
+
+    df = read_dataset_resource_logs(
+        spark, str(tmp_path / "*.csv"), ["output-hash", "transform-version"]
+    )
+    rows = {row["resource"]: row.asDict() for row in df.collect()}
+
+    assert rows == {
+        "res-old": {
+            "dataset": "ds",
+            "resource": "res-old",
+            "output_hash": None,
+            "transform_version": None,
+        },
+        "res-new": {
+            "dataset": "ds",
+            "resource": "res-new",
+            "output_hash": "out",
+            "transform_version": "tv",
+        },
+    }

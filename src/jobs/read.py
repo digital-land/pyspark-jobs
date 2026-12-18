@@ -2,7 +2,7 @@ import logging
 from functools import reduce
 
 from pyspark.sql import DataFrame, SparkSession
-from pyspark.sql.functions import col, input_file_name, lit, when
+from pyspark.sql.functions import coalesce, col, input_file_name, lit, when
 from pyspark.sql.types import StringType, StructField, StructType
 
 from jobs.utils.df_utils import normalise_column_names
@@ -171,3 +171,59 @@ def read_issue_csvs(spark: SparkSession, files: list[str]) -> DataFrame:
         when(nine_column, col("_c7")).otherwise(col("_c6")).alias("value"),
         when(nine_column, col("_c8")).otherwise(col("_c7")).alias("message"),
     )
+
+
+# the widest dataset-resource log layout has 16 columns; the spare columns leave
+# room for later ones
+_DATASET_RESOURCE_LOG_COLUMNS = 24
+_DATASET_RESOURCE_LOG_RAW_SCHEMA = StructType(
+    [
+        StructField(f"_c{i}", StringType(), True)
+        for i in range(_DATASET_RESOURCE_LOG_COLUMNS)
+    ]
+)
+
+
+def read_dataset_resource_logs(
+    spark: SparkSession, files: str, columns: list[str]
+) -> DataFrame:
+    """
+    Read dataset-resource logs, picking out each of columns by its own file's header.
+
+    Columns have been added to the log over time, so a night's logs mix layouts:
+    a resource that was not transformed again keeps the layout of the night it was
+    last transformed. Older logs have 11 columns, ending at specification-hash.
+    Since December 2026 there are 16, with transform-version and output-hash.
+    spark.read.option("header", "true") would take one file's layout for all of
+    them, as read_issue_csvs describes.
+
+    Args:
+        spark: Active Spark session
+        files: Path or glob of dataset-resource log CSVs
+        columns: Log columns to return, as named in the log header
+
+    Returns:
+        DataFrame with dataset, resource and columns, names normalised to
+        underscores; a column a file's layout lacks is null
+    """
+    raw = (
+        spark.read.schema(_DATASET_RESOURCE_LOG_RAW_SCHEMA)
+        .option("header", "false")
+        .option("multiLine", "true")
+        .option("escape", '"')
+        .csv(files)
+        .withColumn("_file", input_file_name())
+    )
+
+    header_columns = [f"_c{i}" for i in range(_DATASET_RESOURCE_LOG_COLUMNS)]
+    headers = raw.filter(col("_c0") == "dataset").select(
+        col("_file"), *[col(c).alias(f"_h{c}") for c in header_columns]
+    )
+    rows = raw.filter(col("_c0") != "dataset").join(headers, on="_file", how="left")
+
+    def by_name(name):
+        return coalesce(
+            *[when(col(f"_h{c}") == name, col(c)) for c in header_columns]
+        ).alias(name.replace("-", "_"))
+
+    return rows.select(*[by_name(name) for name in ["dataset", "resource", *columns]])

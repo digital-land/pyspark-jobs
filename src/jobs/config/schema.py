@@ -425,3 +425,41 @@ register(
         ],
     )
 )
+
+register(
+    DatasetSchema(
+        name="assembled_resource",
+        fields=[
+            FieldSchema(field="dataset", name="Dataset", datatype="string"),
+            FieldSchema(field="resource", name="Resource", datatype="string"),
+            FieldSchema(field="output_hash", name="Output Hash", datatype="string"),
+            FieldSchema(
+                field="transform_version", name="Transform Version", datatype="string"
+            ),
+            FieldSchema(field="start_date", name="Start Date", datatype="string"),
+            FieldSchema(field="end_date", name="End Date", datatype="string"),
+            FieldSchema(
+                field="assembled_at", name="Assembled At", datatype="timestamp"
+            ),
+        ],
+    )
+)
+
+register(
+    DatasetSchema(
+        name="assembled_dataset",
+        fields=[
+            FieldSchema(field="dataset", name="Dataset", datatype="string"),
+            FieldSchema(
+                field="assemble_version", name="Assemble Version", datatype="string"
+            ),
+            FieldSchema(field="typology", name="Typology", datatype="string"),
+            FieldSchema(
+                field="organisation_hash", name="Organisation Hash", datatype="string"
+            ),
+            FieldSchema(
+                field="assembled_at", name="Assembled At", datatype="timestamp"
+            ),
+        ],
+    )
+)
