@@ -463,3 +463,172 @@ register(
         ],
     )
 )
+
+register(
+    DatasetSchema(
+        name="reporting_historic_endpoints",
+        partition_by=[],
+        fields=[
+            FieldSchema(field="organisation", name="Organisation", datatype="string"),
+            FieldSchema(field="name", name="Name", datatype="string"),
+            FieldSchema(field="organisation_name", name="Organisation Name", datatype="string"),
+            FieldSchema(field="dataset", name="Dataset", datatype="string"),
+            FieldSchema(field="collection", name="Collection", datatype="string"),
+            FieldSchema(field="pipeline", name="Pipeline", datatype="string"),
+            FieldSchema(field="endpoint", name="Endpoint", datatype="string"),
+            FieldSchema(field="endpoint_url", name="Endpoint Url", datatype="string"),
+            FieldSchema(field="documentation_url", name="Documentation Url", datatype="string"),
+            FieldSchema(field="licence", name="Licence", datatype="string"),
+            FieldSchema(field="latest_status", name="Latest Status", datatype="string"),
+            FieldSchema(field="latest_exception", name="Latest Exception", datatype="string"),
+            FieldSchema(field="resource", name="Resource", datatype="string"),
+            FieldSchema(field="latest_log_entry_date", name="Latest Log Entry Date", datatype="string"),
+            FieldSchema(field="endpoint_entry_date", name="Endpoint Entry Date", datatype="string"),
+            FieldSchema(field="endpoint_end_date", name="Endpoint End Date", datatype="string"),
+            FieldSchema(field="resource_start_date", name="Resource Start Date", datatype="string"),
+            FieldSchema(field="resource_end_date", name="Resource End Date", datatype="string"),
+        ],
+    )
+)
+
+register(
+    DatasetSchema(
+        name="reporting_latest_endpoints",
+        partition_by=[],
+        fields=[
+            FieldSchema(field="organisation", name="Organisation", datatype="string"),
+            FieldSchema(field="name", name="Name", datatype="string"),
+            FieldSchema(field="organisation_name", name="Organisation Name", datatype="string"),
+            FieldSchema(field="dataset", name="Dataset", datatype="string"),
+            FieldSchema(field="collection", name="Collection", datatype="string"),
+            FieldSchema(field="pipeline", name="Pipeline", datatype="string"),
+            FieldSchema(field="endpoint", name="Endpoint", datatype="string"),
+            FieldSchema(field="endpoint_url", name="Endpoint Url", datatype="string"),
+            FieldSchema(field="licence", name="Licence", datatype="string"),
+            FieldSchema(field="latest_status", name="Latest Status", datatype="string"),
+            FieldSchema(field="days_since_200", name="Days Since 200", datatype="numeric"),
+            FieldSchema(field="latest_exception", name="Latest Exception", datatype="string"),
+            FieldSchema(field="resource", name="Resource", datatype="string"),
+            FieldSchema(field="latest_log_entry_date", name="Latest Log Entry Date", datatype="string"),
+            FieldSchema(field="endpoint_entry_date", name="Endpoint Entry Date", datatype="string"),
+            FieldSchema(field="endpoint_end_date", name="Endpoint End Date", datatype="string"),
+            FieldSchema(field="resource_start_date", name="Resource Start Date", datatype="string"),
+            FieldSchema(field="resource_end_date", name="Resource End Date", datatype="string"),
+            FieldSchema(field="rn", name="Rn", datatype="numeric"),
+
+        ],
+    )
+)
+
+register(
+    DatasetSchema(
+        name="endpoint_dataset_summary",
+        partition_by=[],
+        fields=[
+            FieldSchema(field="organisation", name="Organisation", datatype="string"),
+            FieldSchema(field="dataset", name="Dataset", datatype="string"),
+            FieldSchema(field="endpoint", name="Endpoint", datatype="string"),
+            FieldSchema(field="endpoint_url", name="Endpoint Url", datatype="string"),
+            FieldSchema(field="documentation_url", name="Documentation Url", datatype="string"),
+            FieldSchema(field="resource", name="Resource", datatype="string"),
+            FieldSchema(field="latest_status", name="Latest Status", datatype="string"),
+            FieldSchema(field="latest_exception", name="Latest Exception", datatype="string"),
+            FieldSchema(field="latest_log_entry_date", name="Latest Log Entry Date", datatype="string"), # renamed
+            FieldSchema(field="entry_date", name="Entry Date", datatype="string"),
+            FieldSchema(field="end_date", name="End Date", datatype="string"),
+            FieldSchema(field="latest_resource_start_date", name="Latest Resource Start Date", datatype="string"), # renamed
+            FieldSchema(field="resource_end_date", name="Resource End Date", datatype="string"),
+
+        ],
+    )
+)
+
+register(
+    DatasetSchema(
+        name="endpoint_dataset_resource_summary",
+        partition_by=[],
+        fields=[
+            FieldSchema(field="organisation", name="Organisation", datatype="string"),
+            FieldSchema(field="organisation_name", name="Organisation Name", datatype="string"),
+            FieldSchema(field="cohort", name="Cohort", datatype="string"),
+            FieldSchema(field="dataset", name="Dataset", datatype="string"),
+            FieldSchema(field="collection", name="Collection", datatype="string"),
+            FieldSchema(field="pipeline", name="Pipeline", datatype="string"),
+            FieldSchema(field="endpoint", name="Endpoint", datatype="string"),
+            FieldSchema(field="endpoint_url", name="Endpoint Url", datatype="string"),
+            FieldSchema(field="resource", name="Resource", datatype="string"),
+            FieldSchema(field="resource_start_date", name="Resource Start Date", datatype="string"),
+            FieldSchema(field="resource_end_date", name="Resource End Date", datatype="string"),
+            FieldSchema(field="latest_log_entry_date", name="Latest Log Entry Date", datatype="string"),
+            FieldSchema(field="mapping_field", name="Mapping Field", datatype="string"),
+            FieldSchema(field="non_mapping_field", name="Non Mapping Field", datatype="string"),
+
+        ],
+    )
+)
+
+register(
+    DatasetSchema(
+        name="endpoint_dataset_issue_type_summary",
+        partition_by=[],
+        fields=[
+            FieldSchema(field="organisation", name="Organisation", datatype="string"),
+            FieldSchema(field="organisation_name", name="Organisation Name", datatype="string"),
+            FieldSchema(field="cohort", name="Cohort", datatype="string"),
+            FieldSchema(field="dataset", name="Dataset", datatype="string"),
+            FieldSchema(field="collection", name="Collection", datatype="string"),
+            FieldSchema(field="pipeline", name="Pipeline", datatype="string"),
+            FieldSchema(field="endpoint", name="Endpoint", datatype="string"),
+            FieldSchema(field="endpoint_url", name="Endpoint Url", datatype="string"),
+            FieldSchema(field="resource", name="Resource", datatype="string"),
+            FieldSchema(field="resource_start_date", name="Resource Start Date", datatype="string"),
+            FieldSchema(field="resource_end_date", name="Resource End Date", datatype="string"),
+            FieldSchema(field="latest_log_entry_date", name="Latest Log Entry Date", datatype="string"),
+            FieldSchema(field="count_issues", name="Count Issues", datatype="string"),
+            FieldSchema(field="date", name="Date", datatype="string"),
+            FieldSchema(field="issue_type", name="Issue Type", datatype="string"),
+            FieldSchema(field="severity", name="Severity", datatype="string"),
+            FieldSchema(field="responsibility", name="Responsibility", datatype="string"),
+            FieldSchema(field="field", name="Field", datatype="string"),
+
+        ],
+    )
+)
+
+register(
+    DatasetSchema(
+        name="provision_summary",
+        partition_by=[],
+        fields=[
+            FieldSchema(field="active_endpoint_count", name="Active Endpoint Count", datatype="string"),
+            FieldSchema(field="error_endpoint_count", name="Error Endpoint Count", datatype="string"),
+            FieldSchema(field="count_issue_error_internal", name="Count Issue Error Internal", datatype="string"),
+            FieldSchema(field="count_issue_error_external", name="Count Issue Error External", datatype="string"),
+            FieldSchema(field="count_issue_warning_internal", name="Count Issue Warning Internal", datatype="string"),
+            FieldSchema(field="count_issue_error_warning_external", name="Count Issue Error Warning External", datatype="string"),
+            FieldSchema(field="count_issue_notice_internal", name="Count Issue Notice Internal", datatype="string"),
+            FieldSchema(field="count_issue_notice_external", name="Count Issue Notice External", datatype="string"),
+
+        ],
+    )
+)
+
+register(
+    DatasetSchema(
+        name="reporting_most_recent_log",
+        partition_by=[],
+        fields=[
+            FieldSchema(field="bytes", name="Bytes", datatype="string"),
+            FieldSchema(field="content_type", name="Content Type", datatype="string"),
+            FieldSchema(field="elapsed", name="Elapsed", datatype="string"),
+            FieldSchema(field="end_date", name="End Date", datatype="string"),
+            FieldSchema(field="endpoint", name="Endpoint", datatype="string"),
+            FieldSchema(field="entry_date", name="Entry Date", datatype="string"),
+            FieldSchema(field="resource", name="Resource", datatype="string"),
+            FieldSchema(field="start_date", name="Start Date", datatype="string"),
+            FieldSchema(field="status", name="Status", datatype="string"),
+            FieldSchema(field="exception", name="Exception", datatype="string"),
+
+        ],
+    )
+)
