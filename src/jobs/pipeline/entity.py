@@ -24,6 +24,7 @@ from jobs.transform.fact_resource_transformer import transform_fact_resource
 from jobs.transform.fact_transformer import transform_fact
 from jobs.transform.filter import filter_dataset_resources, filter_old_resources
 from jobs.utils.assemble_version import assemble_version
+from jobs.utils.dataset_config import dataset_setting, read_dataset_config
 from jobs.utils.df_utils import count_df, normalise_column_names, show_df
 from jobs.utils.entity_provenance_writer import (
     write_entity_provenance_local,
@@ -51,6 +52,7 @@ from jobs.utils.s3_writer_utils import (
 logger = logging.getLogger(__name__)
 
 
+# Used until config's dataset-config.csv has a facts column.
 # title-boundary has 22.8M entities; documents for it are a separate decision
 ENTITY_PROVENANCE_EXCLUDED_DATASETS = ("title-boundary",)
 
@@ -75,6 +77,29 @@ class EntityPipeline(BasePipeline):
     - the resources and versions the dataset was assembled from, to the
       assembled_resource and assembled_dataset parquet datasets
     """
+
+    def _dataset_setting(self, column, fallback):
+        """This dataset's value of column in config's dataset-config.csv.
+
+        Read once per pipeline. fallback is used until config has the column.
+        """
+        if not hasattr(self, "_dataset_config"):
+            self._dataset_config = read_dataset_config(self.config.collection_data_path)
+        return dataset_setting(
+            self._dataset_config, self.config.dataset, column, fallback
+        )
+
+    def _publishes_entity_provenance(self):
+        """False where config's facts is "false"; blank means published."""
+        dataset = self.config.dataset
+        fallback = "false" if dataset in ENTITY_PROVENANCE_EXCLUDED_DATASETS else ""
+        return self._dataset_setting("facts", fallback) != "false"
+
+    def _subdivides_geometry(self):
+        """True where config's subdivide-geometry is "true"; blank means not."""
+        dataset = self.config.dataset
+        fallback = "true" if dataset in SUBDIVIDED_DATASETS else ""
+        return self._dataset_setting("subdivide-geometry", fallback) == "true"
 
     def execute(self, collection):
         spark = self.config.spark
@@ -306,12 +331,12 @@ class EntityPipeline(BasePipeline):
     ):
         """Publish one provenance document per entity to entity-provenance/{entity}.json.
 
-        Never for the datasets in ENTITY_PROVENANCE_EXCLUDED_DATASETS.
+        Not for datasets whose facts is "false" in config's dataset-config.csv.
         """
         dataset = self.config.dataset
         env = self.config.env
 
-        if dataset in ENTITY_PROVENANCE_EXCLUDED_DATASETS:
+        if not self._publishes_entity_provenance():
             logger.info(
                 f"EntityPipeline: entity provenance is not published for {dataset}, skipping"
             )
@@ -542,7 +567,7 @@ class EntityPipeline(BasePipeline):
                 entity_pg_df, "entity", dataset, self.config.database_url
             )
 
-            if dataset in SUBDIVIDED_DATASETS:
+            if self._subdivides_geometry():
                 logger.info(
                     f"EntityPipeline: {dataset} requires subdivided geometries, writing to entity_subdivided"
                 )
