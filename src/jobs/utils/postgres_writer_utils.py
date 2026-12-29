@@ -13,7 +13,7 @@ from jobs.utils.df_utils import show_df
 logger = logging.getLogger(__name__)
 
 # Datasets that require geometry to be subdivided and written to entity_subdivided.
-# Add dataset names here to include them in the subdivided write.
+# Used until config's dataset-config.csv has a subdivide-geometry column; set it there.
 SUBDIVIDED_DATASETS = [
     "flood-risk-zone",
 ]
