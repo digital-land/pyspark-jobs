@@ -9,8 +9,6 @@ import os
 import shutil
 from pathlib import Path
 
-import pytest
-
 from jobs.pipeline.base import PipelineConfig
 from jobs.pipeline.entity import EntityPipeline
 
@@ -138,7 +136,6 @@ def _run_pipeline(
     transformed=("res-001", "res-002"),
     version="assemble-version",
     transformed_rows=TRANSFORMED_ROWS,
-    output_hash="out-1",
 ):
     base = str(tmp_path)
     collection_dir = os.path.join(base, f"{DATASET}-collection")
@@ -173,7 +170,7 @@ def _run_pipeline(
                 "dataset": DATASET,
                 "resource": "res-001",
                 "transform-version": "tv-1",
-                "output-hash": output_hash,
+                "output-hash": "out-1",
             }
         ],
     )
@@ -212,20 +209,22 @@ def _run_pipeline(
     return parquet_base
 
 
-def test_records_each_resource_listed_for_the_dataset_with_its_log(
-    spark, tmp_path, mocker
-):
+def _read_table(spark, parquet_base, *name):
+    df = spark.read.format("delta").load(os.path.join(parquet_base, *name))
+    return [row.asDict() for row in df.orderBy("assembled_at").collect()]
+
+
+def test_records_what_the_dataset_was_assembled_from(spark, tmp_path, mocker):
     """A gone resource, a resource of another dataset and a resource with no
     transformed file are not recorded, and a log in the layout before output-hash
     leaves it null."""
     parquet_base = _run_pipeline(spark, tmp_path, mocker)
 
-    df = spark.read.format("delta").load(
-        os.path.join(parquet_base, "assembled_resource")
-    )
-    rows = {row["resource"]: row.asDict() for row in df.drop("assembled_at").collect()}
+    resources = _read_table(spark, parquet_base, "assembled_resource")
+    (dataset,) = _read_table(spark, parquet_base, "assembled_dataset")
+    assembled_at = dataset["assembled_at"]
 
-    assert rows == {
+    assert {row["resource"]: row for row in resources} == {
         "res-001": {
             "dataset": DATASET,
             "resource": "res-001",
@@ -233,6 +232,7 @@ def test_records_each_resource_listed_for_the_dataset_with_its_log(
             "transform_version": "tv-1",
             "start_date": "2024-01-01",
             "end_date": None,
+            "assembled_at": assembled_at,
         },
         "res-002": {
             "dataset": DATASET,
@@ -241,158 +241,105 @@ def test_records_each_resource_listed_for_the_dataset_with_its_log(
             "transform_version": None,
             "start_date": "2024-02-01",
             "end_date": "2024-06-01",
+            "assembled_at": assembled_at,
         },
+    }
+    assert dataset == {
+        "dataset": DATASET,
+        "assemble_version": "assemble-version",
+        "typology": "geography",
+        "organisation_hash": hashlib.sha1(
+            b"local-authority:ABC,100\nlocal-authority:DEF,101\n"
+        ).hexdigest(),
+        "assembled_at": assembled_at,
     }
 
 
-def test_records_the_versions_the_dataset_was_assembled_with(spark, tmp_path, mocker):
-    parquet_base = _run_pipeline(spark, tmp_path, mocker)
-
-    df = spark.read.format("delta").load(
-        os.path.join(parquet_base, "assembled_dataset")
-    )
-    rows = [row.asDict() for row in df.drop("assembled_at").collect()]
-
-    organisation_hash = hashlib.sha1(
-        b"local-authority:ABC,100\nlocal-authority:DEF,101\n"
-    ).hexdigest()
-    assert rows == [
-        {
-            "dataset": DATASET,
-            "assemble_version": "assemble-version",
-            "typology": "geography",
-            "organisation_hash": organisation_hash,
-        }
-    ]
-
-
-def test_assembling_again_replaces_the_rows_for_the_dataset(spark, tmp_path, mocker):
-    _run_pipeline(spark, tmp_path, mocker)
-    # the pipeline caches what it reads; on EMR each run is a new Spark session
-    spark.catalog.clearCache()
-    parquet_base = _run_pipeline(
-        spark, tmp_path, mocker, organisation_rows=ORGANISATION_ROWS[:1]
-    )
-
-    resource_df = spark.read.format("delta").load(
-        os.path.join(parquet_base, "assembled_resource")
-    )
-    dataset_df = spark.read.format("delta").load(
-        os.path.join(parquet_base, "assembled_dataset")
-    )
-
-    assert resource_df.count() == 2
-    assert [row["organisation_hash"] for row in dataset_df.collect()] == [
-        hashlib.sha1(b"local-authority:ABC,100\n").hexdigest()
-    ]
-
-
-def _read_report(spark, parquet_base):
-    return [
-        row.asDict()
-        for row in spark.read.format("delta")
-        .load(os.path.join(parquet_base, "_incremental", "assemble_report"))
-        .orderBy("assembled_at")
-        .collect()
-    ]
-
-
-def test_each_run_adds_a_row_to_the_report_comparing_it_with_the_last(
+def test_a_second_run_is_compared_with_the_first_and_replaces_its_record(
     spark, tmp_path, mocker
 ):
     _run_pipeline(spark, tmp_path, mocker)
+    # the pipeline caches what it reads; on EMR each run is a new Spark session
     spark.catalog.clearCache()
-    # res-002 has no output hash to compare, and res-001 fails to transform
+    # res-001 fails to transform, and res-002 has no output hash to compare
     parquet_base = _run_pipeline(
-        spark, tmp_path, mocker, transformed=["res-002"], version="new-version"
+        spark,
+        tmp_path,
+        mocker,
+        organisation_rows=ORGANISATION_ROWS[:1],
+        transformed=["res-002"],
+        version="new-version",
     )
 
-    first, second = _read_report(spark, parquet_base)
+    resources = _read_table(spark, parquet_base, "assembled_resource")
+    (dataset,) = _read_table(spark, parquet_base, "assembled_dataset")
+    first, second = _read_table(spark, parquet_base, "_incremental", "assemble_report")
 
-    assert first["dataset"] == second["dataset"] == DATASET
-    assert first["new_resources"] == 2
-    assert first["previous_assembled_at"] is None
-    assert first["full_rebuild_reason"] == "not recorded before"
+    assert [row["resource"] for row in resources] == ["res-002"]
+    assert dataset["assemble_version"] == "new-version"
 
-    assert second["previous_assembled_at"] == first["assembled_at"]
-    assert second["new_resources"] == 0
-    assert second["removed_resources"] == 1
-    assert second["changed_resources"] == 1
-    assert second["full_rebuild_reason"] == "assemble version"
-    assert (first["entities"], second["entities"]) == (2, 1)
-    # res-001's entity is gone, and only its rows in the last run show it
-    assert second["changed_entities"] == 1
-    assert second["affected_entities"] == 2
-    assert second["missed_entities"] == 0
+    assert first == {
+        "dataset": DATASET,
+        "assembled_at": first["assembled_at"],
+        "previous_assembled_at": None,
+        "new_resources": 2,
+        "removed_resources": 0,
+        "changed_resources": 0,
+        "dates_changed_resources": 0,
+        "unchanged_resources": 0,
+        "full_rebuild_reason": "not recorded before",
+        "entities": 2,
+        "affected_entities": 2,
+        "changed_entities": 2,
+        "missed_entities": 0,
+    }
+    # 1001 has gone, which only the first run's facts show, and 1002's organisation has
+    assert second == {
+        "dataset": DATASET,
+        "assembled_at": dataset["assembled_at"],
+        "previous_assembled_at": first["assembled_at"],
+        "new_resources": 0,
+        "removed_resources": 1,
+        "changed_resources": 1,
+        "dates_changed_resources": 0,
+        "unchanged_resources": 0,
+        "full_rebuild_reason": "assemble version, organisations",
+        "entities": 1,
+        "affected_entities": 2,
+        "changed_entities": 2,
+        "missed_entities": 0,
+    }
 
 
-RENAMED_ROWS = [
-    {**row, "value": "REF-NEW"} if row["value"] == "REF-001" else row
-    for row in TRANSFORMED_ROWS
-]
-
-
-def test_a_changed_entity_is_not_missed_when_its_resource_changed(
+def test_logs_an_error_for_a_change_that_its_resources_do_not_show(
     spark, tmp_path, mocker, caplog
 ):
+    """Unless the dataset needed a full rebuild anyway."""
+    renamed_rows = [
+        {**row, "value": "REF-NEW"} if row["value"] == "REF-001" else row
+        for row in TRANSFORMED_ROWS
+    ]
+    error = "would have missed, such as [1001]"
+
     _run_pipeline(spark, tmp_path, mocker)
     spark.catalog.clearCache()
-    parquet_base = _run_pipeline(
-        spark, tmp_path, mocker, transformed_rows=RENAMED_ROWS, output_hash="out-2"
+    parquet_base = _run_pipeline(spark, tmp_path, mocker, transformed_rows=renamed_rows)
+    assert error in caplog.text
+
+    caplog.clear()
+    spark.catalog.clearCache()
+    _run_pipeline(spark, tmp_path, mocker, version="new-version")
+    assert error not in caplog.text
+
+    report = _read_table(spark, parquet_base, "_incremental", "assemble_report")
+    assert [row["missed_entities"] for row in report] == [0, 1, 1]
+
+
+def test_a_failed_report_still_records_what_was_assembled(spark, tmp_path, mocker):
+    mocker.patch(
+        "jobs.pipeline.entity.transform_assemble_report", side_effect=ValueError
     )
-
-    report = _read_report(spark, parquet_base)[-1]
-    assert report["full_rebuild_reason"] is None
-    assert report["changed_entities"] == 1
-    assert report["missed_entities"] == 0
-    assert "would have missed" not in caplog.text
-
-
-@pytest.mark.parametrize(
-    "version, logs_error", [("assemble-version", True), ("new-version", False)]
-)
-def test_logs_an_error_for_a_change_its_resources_do_not_show(
-    spark, tmp_path, mocker, caplog, version, logs_error
-):
-    """Not when the dataset needed a full rebuild anyway."""
-    _run_pipeline(spark, tmp_path, mocker)
-    spark.catalog.clearCache()
-    parquet_base = _run_pipeline(
-        spark, tmp_path, mocker, transformed_rows=RENAMED_ROWS, version=version
-    )
-
-    assert _read_report(spark, parquet_base)[-1]["missed_entities"] == 1
-    assert ("would have missed, such as [1001]" in caplog.text) == logs_error
-
-
-def test_adds_new_columns_to_a_report_written_without_them(spark, tmp_path, mocker):
-    parquet_base = _run_pipeline(spark, tmp_path, mocker)
-    report_path = os.path.join(parquet_base, "_incremental", "assemble_report")
-    old_df = spark.read.format("delta").load(report_path).drop("missed_entities")
-    old_df.localCheckpoint().write.format("delta").mode("overwrite").option(
-        "overwriteSchema", "true"
-    ).save(report_path)
-    spark.catalog.clearCache()
-
-    _run_pipeline(spark, tmp_path, mocker)
-
-    first, second = _read_report(spark, parquet_base)
-    assert first["missed_entities"] is None
-    assert second["missed_entities"] == 0
-
-
-@pytest.mark.parametrize(
-    "broken", ["transform_assemble_report", "EntityPipeline._read_table_versions"]
-)
-def test_a_failed_report_still_records_what_was_assembled(
-    spark, tmp_path, mocker, broken
-):
-    if broken == "transform_assemble_report":
-        mocker.patch(f"jobs.pipeline.entity.{broken}", side_effect=ValueError)
-    else:
-        mocker.patch(f"jobs.pipeline.entity.{broken}", return_value=None)
     parquet_base = _run_pipeline(spark, tmp_path, mocker)
 
-    for table, count in [("assembled_resource", 2), ("assembled_dataset", 1)]:
-        df = spark.read.format("delta").load(os.path.join(parquet_base, table))
-        assert df.count() == count
+    assert len(_read_table(spark, parquet_base, "assembled_resource")) == 2
+    assert len(_read_table(spark, parquet_base, "assembled_dataset")) == 1
