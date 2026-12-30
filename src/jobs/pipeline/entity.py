@@ -4,9 +4,11 @@ import hashlib
 import json
 import logging
 from datetime import date, datetime, timezone
+from pathlib import PurePosixPath
 
 import boto3
 from cloudpathlib import AnyPath, S3Path
+from delta.tables import DeltaTable
 from pyspark import StorageLevel
 from pyspark.sql.functions import array_contains, col, lit, split
 
@@ -18,6 +20,7 @@ from jobs.read import (
     read_old_resources,
     read_resources,
 )
+from jobs.transform.assemble_report_transformer import transform_assemble_report
 from jobs.transform.entity_provenance_transformer import transform_entity_provenance
 from jobs.transform.entity_transformer import transform_entity
 from jobs.transform.fact_resource_transformer import transform_fact_resource
@@ -76,6 +79,8 @@ class EntityPipeline(BasePipeline):
     - one provenance document per entity to S3 (entity-provenance/{entity}.json)
     - the resources and versions the dataset was assembled from, to the
       assembled_resource and assembled_dataset parquet datasets
+    - what an incremental run would have found to do, to the
+      _incremental/assemble_report parquet dataset
     """
 
     def _dataset_setting(self, column, fallback):
@@ -129,6 +134,8 @@ class EntityPipeline(BasePipeline):
 
         logger.info(f"EntityPipeline: Reading transformed data from {transformed_path}")
         transformed_df = spark.read.parquet(transformed_path)
+        # Before cache(), after which inputFiles() is empty
+        transformed_files = transformed_df.inputFiles()
         transformed_df.cache()
 
         logger.info(f"EntityPipeline: Reading resource data from {resource_path}")
@@ -247,18 +254,25 @@ class EntityPipeline(BasePipeline):
             old_resources_df,
             organisation_df,
             typology["typology"] if typology else None,
+            transformed_files,
         )
 
     def _write_assembled(
-        self, collection, resource_df, old_resources_df, organisation_df, typology
+        self,
+        collection,
+        resource_df,
+        old_resources_df,
+        organisation_df,
+        typology,
+        transformed_files,
     ):
         """Record what this run assembled the dataset from.
 
         assembled_resource has a row for each resource listed for the dataset in
-        resource.csv, apart from gone (410) resources, with the output hash and
-        transform version from its dataset-resource log. assembled_dataset has
-        one row for the dataset: the assemble version, the typology and a hash of
-        the organisation to entity mapping.
+        resource.csv, apart from gone (410) resources and ones with no transformed
+        file, with the output hash and transform version from its dataset-resource
+        log. assembled_dataset has one row for the dataset: the assemble version,
+        the typology and a hash of the organisation to entity mapping.
         """
         spark = self.config.spark
         dataset = self.config.dataset
@@ -270,6 +284,12 @@ class EntityPipeline(BasePipeline):
         ).select("resource", "start_date", "end_date")
         if old_resources_df is not None:
             resources = filter_old_resources(resources, old_resources_df)
+        # By file name, as a 301 resource's file holds its replacement's hash
+        transformed = spark.createDataFrame(
+            [(PurePosixPath(file).stem,) for file in transformed_files],
+            schema="resource string",
+        )
+        resources = resources.join(transformed, on="resource", how="left_semi")
 
         log_path = (
             AnyPath(self.config.collection_data_path)
@@ -286,16 +306,8 @@ class EntityPipeline(BasePipeline):
             resources.join(logs, on="resource", how="left")
             .withColumn("dataset", lit(dataset))
             .withColumn("assembled_at", lit(assembled_at))
+            .cache()
         )
-        write_delta(
-            assembled_resource_df,
-            str(parquet_base / "assembled_resource"),
-            dataset,
-            partition_by=["dataset"],
-            schema=get_schema("assembled_resource"),
-        )
-        logger.info("EntityPipeline: Wrote assembled_resource Delta table")
-
         organisation_entities = sorted(
             f"{row['organisation']},{row['entity']}\n"
             for row in organisation_df.select("organisation", "entity").collect()
@@ -317,6 +329,18 @@ class EntityPipeline(BasePipeline):
             schema="dataset string, assemble_version string, typology string, "
             "organisation_hash string, assembled_at timestamp",
         )
+        # Before the writes below, which replace what the report compares with
+        self._write_assemble_report(assembled_resource_df, assembled_dataset_df)
+
+        write_delta(
+            assembled_resource_df,
+            str(parquet_base / "assembled_resource"),
+            dataset,
+            partition_by=["dataset"],
+            schema=get_schema("assembled_resource"),
+        )
+        logger.info("EntityPipeline: Wrote assembled_resource Delta table")
+
         write_delta(
             assembled_dataset_df,
             str(parquet_base / "assembled_dataset"),
@@ -325,6 +349,42 @@ class EntityPipeline(BasePipeline):
             schema=get_schema("assembled_dataset"),
         )
         logger.info("EntityPipeline: Wrote assembled_dataset Delta table")
+
+    def _write_assemble_report(self, assembled_resource_df, assembled_dataset_df):
+        """Add a row to _incremental/assemble_report comparing this run with the
+        dataset's last one.
+
+        Nothing reads the report to build a dataset, so a failure is logged and
+        does not fail the job.
+        """
+        spark = self.config.spark
+        dataset = self.config.dataset
+        parquet_base = AnyPath(self.config.parquet_datasets_path)
+
+        def read_previous(name, current_df):
+            path = str(parquet_base / name)
+            if not DeltaTable.isDeltaTable(spark, path):
+                return current_df.limit(0)
+            return (
+                spark.read.format("delta").load(path).filter(col("dataset") == dataset)
+            )
+
+        try:
+            report_df = transform_assemble_report(
+                assembled_resource_df,
+                assembled_dataset_df,
+                read_previous("assembled_resource", assembled_resource_df),
+                read_previous("assembled_dataset", assembled_dataset_df),
+            )
+            name = "_incremental/assemble_report"
+            get_schema(name).enforce(report_df).coalesce(1).write.format("delta").mode(
+                "append"
+            ).save(str(parquet_base / name))
+            logger.info(f"EntityPipeline: Added {dataset} to {name}")
+        except Exception:
+            logger.exception(
+                f"EntityPipeline: Could not add {dataset} to the assemble report"
+            )
 
     def _write_entity_provenance(
         self, collection, fact_df, fact_resource_df, resource_df

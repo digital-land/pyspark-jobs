@@ -6,6 +6,8 @@ files are mocked, as in test_entity.py.
 
 import hashlib
 import os
+import shutil
+from pathlib import Path
 
 from jobs.pipeline.base import PipelineConfig
 from jobs.pipeline.entity import EntityPipeline
@@ -72,6 +74,12 @@ RESOURCE_ROWS = [
         "end-date": "",
     },
     {
+        "resource": "res-not-transformed",
+        "datasets": DATASET,
+        "start-date": "2023-01-01",
+        "end-date": "",
+    },
+    {
         "resource": "res-other",
         "datasets": "other-dataset",
         "start-date": "2023-01-01",
@@ -108,16 +116,32 @@ LOG_COLUMNS = OLD_LOG_COLUMNS + [
 ]
 
 
-def _run_pipeline(spark, tmp_path, mocker, organisation_rows=ORGANISATION_ROWS):
+def _write_transformed(spark, transformed_dir, resources):
+    """Write each resource's rows to {resource}.parquet, as transform does."""
+    shutil.rmtree(transformed_dir, ignore_errors=True)
+    os.makedirs(transformed_dir)
+    for resource in resources:
+        part_dir = f"{transformed_dir}-parts"
+        rows = [row for row in TRANSFORMED_ROWS if row["resource"] == resource]
+        write_parquet(spark, part_dir, TRANSFORMED_COLUMNS, rows)
+        part = next(Path(part_dir).glob("part-*.parquet"))
+        shutil.move(part, os.path.join(transformed_dir, f"{resource}.parquet"))
+
+
+def _run_pipeline(
+    spark,
+    tmp_path,
+    mocker,
+    organisation_rows=ORGANISATION_ROWS,
+    transformed=("res-001", "res-002"),
+    version="assemble-version",
+):
     base = str(tmp_path)
     collection_dir = os.path.join(base, f"{DATASET}-collection")
     log_dir = os.path.join(collection_dir, "var", "dataset-resource", DATASET)
 
-    write_parquet(
-        spark,
-        os.path.join(collection_dir, "transformed", DATASET),
-        TRANSFORMED_COLUMNS,
-        TRANSFORMED_ROWS,
+    _write_transformed(
+        spark, os.path.join(collection_dir, "transformed", DATASET), transformed
     )
     write_csv(
         os.path.join(base, "organisation-collection", "dataset", "organisation.csv"),
@@ -166,9 +190,7 @@ def _run_pipeline(spark, tmp_path, mocker, organisation_rows=ORGANISATION_ROWS):
     mocker.patch("jobs.pipeline.entity.write_dataframe_to_postgres_jdbc")
     mocker.patch("jobs.pipeline.entity.EntityPipeline._write_single_parquet")
     mocker.patch("jobs.pipeline.entity.EntityPipeline._write_entity_provenance")
-    mocker.patch(
-        "jobs.pipeline.entity.assemble_version", return_value="assemble-version"
-    )
+    mocker.patch("jobs.pipeline.entity.assemble_version", return_value=version)
 
     parquet_base = os.path.join(base, "parquet-output")
     config = PipelineConfig(
@@ -186,8 +208,9 @@ def _run_pipeline(spark, tmp_path, mocker, organisation_rows=ORGANISATION_ROWS):
 def test_records_each_resource_listed_for_the_dataset_with_its_log(
     spark, tmp_path, mocker
 ):
-    """A gone resource and a resource of another dataset are not recorded, and a
-    log in the layout before output-hash leaves it null."""
+    """A gone resource, a resource of another dataset and a resource with no
+    transformed file are not recorded, and a log in the layout before output-hash
+    leaves it null."""
     parquet_base = _run_pipeline(spark, tmp_path, mocker)
 
     df = spark.read.format("delta").load(
@@ -255,3 +278,48 @@ def test_assembling_again_replaces_the_rows_for_the_dataset(spark, tmp_path, moc
     assert [row["organisation_hash"] for row in dataset_df.collect()] == [
         hashlib.sha1(b"local-authority:ABC,100\n").hexdigest()
     ]
+
+
+def _read_report(spark, parquet_base):
+    return [
+        row.asDict()
+        for row in spark.read.format("delta")
+        .load(os.path.join(parquet_base, "_incremental", "assemble_report"))
+        .orderBy("assembled_at")
+        .collect()
+    ]
+
+
+def test_each_run_adds_a_row_to_the_report_comparing_it_with_the_last(
+    spark, tmp_path, mocker
+):
+    _run_pipeline(spark, tmp_path, mocker)
+    spark.catalog.clearCache()
+    # res-002 has no output hash to compare, and res-001 fails to transform
+    parquet_base = _run_pipeline(
+        spark, tmp_path, mocker, transformed=["res-002"], version="new-version"
+    )
+
+    first, second = _read_report(spark, parquet_base)
+
+    assert first["dataset"] == second["dataset"] == DATASET
+    assert first["new_resources"] == 2
+    assert first["previous_assembled_at"] is None
+    assert first["full_rebuild_reason"] == "not recorded before"
+
+    assert second["previous_assembled_at"] == first["assembled_at"]
+    assert second["new_resources"] == 0
+    assert second["removed_resources"] == 1
+    assert second["changed_resources"] == 1
+    assert second["full_rebuild_reason"] == "assemble version"
+
+
+def test_a_failed_report_still_records_what_was_assembled(spark, tmp_path, mocker):
+    mocker.patch(
+        "jobs.pipeline.entity.transform_assemble_report", side_effect=ValueError
+    )
+    parquet_base = _run_pipeline(spark, tmp_path, mocker)
+
+    for table, count in [("assembled_resource", 2), ("assembled_dataset", 1)]:
+        df = spark.read.format("delta").load(os.path.join(parquet_base, table))
+        assert df.count() == count

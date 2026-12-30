@@ -463,3 +463,45 @@ register(
         ],
     )
 )
+
+# In a sub-folder as it reports on the pipeline, and is not a dataset. Not
+# partitioned: every run adds one row per dataset.
+register(
+    DatasetSchema(
+        name="_incremental/assemble_report",
+        partition_by=[],
+        fields=[
+            FieldSchema(field="dataset", name="Dataset", datatype="string"),
+            FieldSchema(
+                field="assembled_at", name="Assembled At", datatype="timestamp"
+            ),
+            FieldSchema(
+                field="previous_assembled_at",
+                name="Previous Assembled At",
+                datatype="timestamp",
+            ),
+            FieldSchema(field="new_resources", name="New Resources", datatype="bigint"),
+            FieldSchema(
+                field="removed_resources", name="Removed Resources", datatype="bigint"
+            ),
+            FieldSchema(
+                field="changed_resources", name="Changed Resources", datatype="bigint"
+            ),
+            FieldSchema(
+                field="dates_changed_resources",
+                name="Dates Changed Resources",
+                datatype="bigint",
+            ),
+            FieldSchema(
+                field="unchanged_resources",
+                name="Unchanged Resources",
+                datatype="bigint",
+            ),
+            FieldSchema(
+                field="full_rebuild_reason",
+                name="Full Rebuild Reason",
+                datatype="string",
+            ),
+        ],
+    )
+)
