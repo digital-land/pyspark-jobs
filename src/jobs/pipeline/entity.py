@@ -20,7 +20,12 @@ from jobs.read import (
     read_old_resources,
     read_resources,
 )
-from jobs.transform.assemble_report_transformer import transform_assemble_report
+from jobs.transform.assemble_report_transformer import (
+    find_affected_entities,
+    find_changed_entities,
+    group_resources,
+    transform_assemble_report,
+)
 from jobs.transform.entity_provenance_transformer import transform_entity_provenance
 from jobs.transform.entity_transformer import transform_entity
 from jobs.transform.fact_resource_transformer import transform_fact_resource
@@ -58,6 +63,10 @@ logger = logging.getLogger(__name__)
 # Used until config's dataset-config.csv has a facts column.
 # title-boundary has 22.8M entities; documents for it are a separate decision
 ENTITY_PROVENANCE_EXCLUDED_DATASETS = ("title-boundary",)
+
+
+# Delta tables the assemble report compares before and after a run
+REPORT_TABLES = ["assembled_resource", "assembled_dataset", "fact_resource", "entity"]
 
 
 class EntityPipeline(BasePipeline):
@@ -218,6 +227,8 @@ class EntityPipeline(BasePipeline):
         entity_df = entity_df.persist(StorageLevel.DISK_ONLY)
 
         # -- Load: parquet ----------------------------------------------------
+        # Before the first write, so the report can read what this run replaces
+        previous_versions = self._read_table_versions()
         parquet_base = AnyPath(parquet_path)
         for table_name, df in [
             ("fact_resource", fact_resource_df),
@@ -246,8 +257,8 @@ class EntityPipeline(BasePipeline):
         )
 
         # -- Load: what was assembled -----------------------------------------
-        # Last, so a dataset is only recorded as assembled once everything above
-        # has been published.
+        # After everything above, so a dataset is only recorded as assembled once
+        # it has been published.
         self._write_assembled(
             collection,
             resource_df,
@@ -256,6 +267,7 @@ class EntityPipeline(BasePipeline):
             typology["typology"] if typology else None,
             transformed_files,
         )
+        self._write_assemble_report(previous_versions, old_resources_df)
 
     def _write_assembled(
         self,
@@ -306,7 +318,6 @@ class EntityPipeline(BasePipeline):
             resources.join(logs, on="resource", how="left")
             .withColumn("dataset", lit(dataset))
             .withColumn("assembled_at", lit(assembled_at))
-            .cache()
         )
         organisation_entities = sorted(
             f"{row['organisation']},{row['entity']}\n"
@@ -329,9 +340,6 @@ class EntityPipeline(BasePipeline):
             schema="dataset string, assemble_version string, typology string, "
             "organisation_hash string, assembled_at timestamp",
         )
-        # Before the writes below, which replace what the report compares with
-        self._write_assemble_report(assembled_resource_df, assembled_dataset_df)
-
         write_delta(
             assembled_resource_df,
             str(parquet_base / "assembled_resource"),
@@ -350,37 +358,100 @@ class EntityPipeline(BasePipeline):
         )
         logger.info("EntityPipeline: Wrote assembled_dataset Delta table")
 
-    def _write_assemble_report(self, assembled_resource_df, assembled_dataset_df):
+    def _read_table_versions(self):
+        """The current version of each Delta table the assemble report compares, None
+        for a table that does not exist. None if they could not be read."""
+        spark = self.config.spark
+        parquet_base = AnyPath(self.config.parquet_datasets_path)
+        try:
+            versions = {}
+            for name in REPORT_TABLES:
+                path = str(parquet_base / name)
+                versions[name] = (
+                    DeltaTable.forPath(spark, path).history(1).first()["version"]
+                    if DeltaTable.isDeltaTable(spark, path)
+                    else None
+                )
+            return versions
+        except Exception:
+            logger.exception("EntityPipeline: Could not read Delta table versions")
+            return None
+
+    def _write_assemble_report(self, previous_versions, old_resources_df):
         """Add a row to _incremental/assemble_report comparing this run with the
-        dataset's last one.
+        dataset's last one, and log an error if an entity changed that the changes
+        to its resources do not account for.
 
         Nothing reads the report to build a dataset, so a failure is logged and
         does not fail the job.
         """
+        if previous_versions is None:
+            return
+
         spark = self.config.spark
         dataset = self.config.dataset
         parquet_base = AnyPath(self.config.parquet_datasets_path)
 
-        def read_previous(name, current_df):
-            path = str(parquet_base / name)
-            if not DeltaTable.isDeltaTable(spark, path):
-                return current_df.limit(0)
+        def read(name):
             return (
-                spark.read.format("delta").load(path).filter(col("dataset") == dataset)
+                spark.read.format("delta")
+                .load(str(parquet_base / name))
+                .filter(col("dataset") == dataset)
+            )
+
+        def read_previous(name):
+            version = previous_versions[name]
+            if version is None:
+                return read(name).limit(0)
+            return (
+                spark.read.format("delta")
+                .option("versionAsOf", version)
+                .load(str(parquet_base / name))
+                .filter(col("dataset") == dataset)
             )
 
         try:
+            groups_df = group_resources(
+                read("assembled_resource"), read_previous("assembled_resource")
+            ).cache()
+            affected_df = find_affected_entities(
+                groups_df,
+                read("fact_resource"),
+                read_previous("fact_resource"),
+                old_resources_df,
+            ).cache()
+            changed_df = find_changed_entities(
+                read("entity"), read_previous("entity")
+            ).cache()
+            missed_df = changed_df.join(affected_df, on="entity", how="left_anti")
+
             report_df = transform_assemble_report(
-                assembled_resource_df,
-                assembled_dataset_df,
-                read_previous("assembled_resource", assembled_resource_df),
-                read_previous("assembled_dataset", assembled_dataset_df),
+                read("assembled_dataset"),
+                read_previous("assembled_dataset"),
+                groups_df,
+                entities=read("entity").count(),
+                affected_entities=affected_df.count(),
+                changed_entities=changed_df.count(),
+                missed_entities=missed_df.count(),
             )
             name = "_incremental/assemble_report"
-            get_schema(name).enforce(report_df).coalesce(1).write.format("delta").mode(
-                "append"
+            report_df = get_schema(name).enforce(report_df)
+            report_df.coalesce(1).write.format("delta").mode("append").option(
+                "mergeSchema", "true"
             ).save(str(parquet_base / name))
             logger.info(f"EntityPipeline: Added {dataset} to {name}")
+
+            report = report_df.first()
+            if report["missed_entities"] and report["full_rebuild_reason"] is None:
+                examples = [row["entity"] for row in missed_df.limit(10).collect()]
+                logger.error(
+                    f"EntityPipeline: {report['missed_entities']} {dataset} entities "
+                    f"changed that an incremental run would have missed, "
+                    f"such as {examples}"
+                )
+
+            for df in [groups_df, affected_df, changed_df]:
+                df.unpersist()
         except Exception:
             logger.exception(
                 f"EntityPipeline: Could not add {dataset} to the assemble report"

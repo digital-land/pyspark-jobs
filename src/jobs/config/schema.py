@@ -502,6 +502,16 @@ register(
                 name="Full Rebuild Reason",
                 datatype="string",
             ),
+            FieldSchema(field="entities", name="Entities", datatype="bigint"),
+            FieldSchema(
+                field="affected_entities", name="Affected Entities", datatype="bigint"
+            ),
+            FieldSchema(
+                field="changed_entities", name="Changed Entities", datatype="bigint"
+            ),
+            FieldSchema(
+                field="missed_entities", name="Missed Entities", datatype="bigint"
+            ),
         ],
     )
 )
