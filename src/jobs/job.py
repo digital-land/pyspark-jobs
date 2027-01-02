@@ -23,6 +23,7 @@ from jobs.pipeline import (
     EntityPipeline,
     IssuePipeline,
     OldEntityPipeline,
+    ReportingTablesPipeline,
     PipelineConfig,
     ProvisionQualityPipeline,
     TaskPipeline,
@@ -166,6 +167,37 @@ def assemble_and_load_collection_tables(
         pipeline.run(collection=collection)
         logger.info(f"Pipeline report: {pipeline.result}")
 
+    finally:
+        if spark is not None:
+            try:
+                spark.stop()
+                logger.info("Spark session stopped")
+            except Exception as e:
+                logger.warning(f"Error stopping Spark session: {e}")
+
+
+def assemble_and_load_reporting_tables(parquet_datasets_path, env):
+    """Build the reporting tables in Delta from Delta."""
+    allowed_envs = ["development", "staging", "production", "local"]
+    if env not in allowed_envs:
+        raise ValueError(f"Invalid env: {env}. Must be one of {allowed_envs}")
+
+    spark = None
+    try:
+        spark = create_spark_session()
+        if spark is None:
+            raise RuntimeError("Failed to create Spark session")
+
+        config = PipelineConfig(
+            spark=spark,
+            dataset="reporting_tables",
+            env=env,
+            collection_data_path="",
+            parquet_datasets_path=parquet_datasets_path,
+        )
+        pipeline = ReportingTablesPipeline(config)
+        pipeline.run()
+        logger.info(f"Pipeline report: {pipeline.result}")
     finally:
         if spark is not None:
             try:

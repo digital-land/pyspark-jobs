@@ -27,6 +27,7 @@ from jobs.pipeline.provision_quality import (
     PROVISION_QUALITY_PG_TYPES,
     ProvisionQualityPipeline,
 )
+from jobs.pipeline.reporting_tables import ReportingTablesPipeline
 from jobs.pipeline.task import TaskPipeline
 
 __all__ = [
@@ -41,6 +42,7 @@ __all__ = [
     "IssuePipeline",
     "OldEntityPipeline",
     "ProvisionQualityPipeline",
+    "ReportingTablesPipeline",
     "TaskPipeline",
     "PROVISION_QUALITY_PG_TYPES",
     "DATASET_QUALITY_PG_TYPES",
